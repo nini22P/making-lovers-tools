@@ -10,6 +10,7 @@ TEXT_PATTERN = re.compile(r'<text\s(.+?)>')
 SELECT_PATTERN = re.compile(r'<select\s(.+?)>')
 SELECT_PREFIX_PATTERN = re.compile(r'^(\s*(?:\d+\s*:\s*)?)')
 TAG_NAME_PATTERN = re.compile(r'<(\w+)')
+SETDEFAULTNAME_PATTERN = re.compile(r'<setdefaultname\s(.+?)>')
 
 IGNORE_TYPES = {'farcall', 'effect'}
 
@@ -106,6 +107,30 @@ class ScriptTool:
                             select_idx += 1
 
                 if not handled:
+                    setdef_match = SETDEFAULTNAME_PATTERN.search(line)
+                    if setdef_match:
+                        handled = True
+                        raw_content = setdef_match.group(1).strip()
+                        if raw_content.endswith('>'):
+                            raw_content = raw_content[:-1]
+
+                        parts = raw_content.split(',')
+                        setdef_idx = 0
+                        for part in parts:
+                            clean_part = part.strip()
+                            if not clean_part or clean_part.isdigit():
+                                continue
+                            data_rows.append(OrderedDict([
+                                ('source', file_name),
+                                ('line', line_num),
+                                ('type', 'SETDEFAULTNAME'),
+                                ('context', str(setdef_idx)),
+                                ('original', clean_part),
+                                ('translation', ''),
+                            ]))
+                            setdef_idx += 1
+
+                if not handled:
                     if NAME_PATTERN.search(line):
                         handled = True
                 
@@ -152,6 +177,7 @@ class ScriptTool:
         name_map = {}
         text_map = defaultdict(dict)
         select_map = defaultdict(lambda: defaultdict(dict))
+        setdef_map = defaultdict(lambda: defaultdict(dict))
 
         try:
             with open(csv_path, 'r', newline='', encoding='utf-8') as f:
@@ -175,6 +201,11 @@ class ScriptTool:
                         line = int(row.get('line', 0))
                         idx_str = row.get('context')
                         select_map[src][line][idx_str] = translation
+                    elif r_type == 'SETDEFAULTNAME':
+                        src = row.get('source')
+                        line = int(row.get('line', 0))
+                        idx_str = row.get('context')
+                        setdef_map[src][line][idx_str] = translation
         except Exception as e:
             print(f"Failed to load CSV: {e}")
             return
@@ -200,6 +231,7 @@ class ScriptTool:
             
             file_texts = text_map.get(file_name, {})
             file_selects = select_map.get(file_name, {})
+            file_setdefs = setdef_map.get(file_name, {})
 
             for i, line in enumerate(lines):
                 line_num = i + 1
@@ -253,6 +285,31 @@ class ScriptTool:
 
                         joined_content = ",".join(new_parts)
                         new_lines[i] = SELECT_PATTERN.sub(f'<select {joined_content}>', new_lines[i])
+
+                if line_num in file_setdefs:
+                    sdm = SETDEFAULTNAME_PATTERN.search(line)
+                    if sdm:
+                        raw_content = sdm.group(1).strip()
+                        if raw_content.endswith('>'):
+                            raw_content = raw_content[:-1]
+
+                        parts = raw_content.split(',')
+                        new_parts = []
+                        setdef_idx = 0
+                        for part in parts:
+                            clean_part = part.strip()
+                            if not clean_part or clean_part.isdigit():
+                                new_parts.append(part)
+                                continue
+                            idx_str = str(setdef_idx)
+                            if idx_str in file_setdefs[line_num]:
+                                new_parts.append(file_setdefs[line_num][idx_str])
+                            else:
+                                new_parts.append(part)
+                            setdef_idx += 1
+
+                        joined_content = ",".join(new_parts)
+                        new_lines[i] = SETDEFAULTNAME_PATTERN.sub(f'<setdefaultname {joined_content}>', new_lines[i])
 
             try:
                 with open(dest_path, 'w', encoding='shift_jis', errors='replace') as f:
