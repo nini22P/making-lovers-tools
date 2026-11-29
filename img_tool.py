@@ -2,6 +2,7 @@ import argparse
 import io
 import os
 import struct
+import pngquant_py
 from PIL import Image
 
 ENC = 'cp932'
@@ -115,7 +116,19 @@ def bytes_to_image(ext_bytes):
         return None, None
 
 
+def quantize_image(img):
+    try:
+        buf = io.BytesIO()
+        img.save(buf, format='PNG')
+        quantized_bytes = pngquant_py.quantize(buf.getvalue())
+        return Image.open(io.BytesIO(quantized_bytes))
+    except Exception as e:
+        print(f"[Warn] pngquant_py failed, using original image: {e}")
+        return img
+
+
 def image_to_bytes(img, header_template=None):
+    img = quantize_image(img)
     width, height = img.size
     if header_template:
         header = header_template
